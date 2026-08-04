@@ -38,6 +38,10 @@ const int CENTER_SERVO_ANGLE = 132;
 const int MAX_SERVO_ANGLE = 162;
 const int MIN_PULSE_US = 520;
 const int MAX_PULSE_US = 1852;
+int currentServoAngle = CENTER_SERVO_ANGLE;
+int targetServoAngle = CENTER_SERVO_ANGLE;
+unsigned long lastServoStepMs = 0;
+const unsigned long SERVO_STEP_INTERVAL_MS = 30;
 
 // ---------- L298N ----------
 const int ENA = 9;
@@ -113,7 +117,7 @@ void setup() {
   stopLinearMotor();
 
   servoMotor.attach(SERVO_PIN, MIN_PULSE_US, MAX_PULSE_US);
-  moveServo(CENTER_SERVO_ANGLE);
+  writeServoAngle(CENTER_SERVO_ANGLE);
 
   Serial.println("READY");
 
@@ -135,6 +139,7 @@ void loop() {
   updateHomeSensorState();
   checkHomeSensor();
   receiveCommand();
+  updateServoMotor();
   updateLinearMotor();
 }
 
@@ -425,18 +430,40 @@ void processServoAngle(int angle) {
     Serial.println(angle);
     return;
   }
-  moveServo(angle);
+  targetServoAngle = angle;
+  Serial.print("SERVO:TARGET=");
+  Serial.println(targetServoAngle);
 }
 
-void moveServo(int angle) {
+void updateServoMotor() {
+  if (currentServoAngle == targetServoAngle) return;
+
+  unsigned long nowMs = millis();
+  if (nowMs - lastServoStepMs < SERVO_STEP_INTERVAL_MS) return;
+  lastServoStepMs = nowMs;
+
+  currentServoAngle += targetServoAngle > currentServoAngle ? 1 : -1;
+  writeServoAngle(currentServoAngle);
+
+  if (currentServoAngle == targetServoAngle) {
+    Serial.print("SERVO:MOVE_COMPLETE=");
+    Serial.println(currentServoAngle);
+  }
+}
+
+void writeServoAngle(int angle) {
   angle = constrain(angle, MIN_SERVO_ANGLE, MAX_SERVO_ANGLE);
+  currentServoAngle = angle;
   int pulseWidth = map(angle, 0, 180, MIN_PULSE_US, MAX_PULSE_US);
   servoMotor.writeMicroseconds(pulseWidth);
 
-  Serial.print("SERVO:ANGLE=");
-  Serial.print(angle);
-  Serial.print(",PULSE=");
-  Serial.println(pulseWidth);
+  // 起動時のみ詳細を通知し、ゆっくり移動中の通信量は増やさない。
+  if (angle == CENTER_SERVO_ANGLE && millis() < 1000) {
+    Serial.print("SERVO:ANGLE=");
+    Serial.print(angle);
+    Serial.print(",PULSE=");
+    Serial.println(pulseWidth);
+  }
 }
 
 void setLinearOutput(int index) {

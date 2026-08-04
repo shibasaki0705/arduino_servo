@@ -1,6 +1,8 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime
+import json
+from pathlib import Path
 import time
 
 try:
@@ -21,7 +23,8 @@ class CombinedMotorGUI:
     MAX_ANGLE = 120
     SERVO_CENTER_ANGLE = 132
     ANGLE_OFFSET = SERVO_CENTER_ANGLE - DISPLAY_CENTER_ANGLE
-    PRESET_ANGLES = [60, 70, 80, 90, 100, 110, 120]
+    DEFAULT_PRESET_ANGLES = [60, 70, 80, 90, 100, 110, 120]
+    PRESET_CONFIG_PATH = Path(__file__).with_name("servo_angle_presets.json")
 
     def __init__(self, root):
         self.root = root
@@ -36,6 +39,7 @@ class CombinedMotorGUI:
         self.current_angle = tk.IntVar(value=self.DISPLAY_CENTER_ANGLE)
         self.slider_angle = self.DISPLAY_CENTER_ANGLE
         self.last_sent_angle = self.DISPLAY_CENTER_ANGLE
+        self.preset_angles = self.load_preset_angles()
 
         # リニアステージ用
         self.linear_status_var = tk.StringVar(value="停止中")
@@ -67,6 +71,7 @@ class CombinedMotorGUI:
         style.configure("Section.TLabel", font=("Yu Gothic UI", 15, "bold"))
         style.configure("Angle.TLabel", font=("Yu Gothic UI", 28, "bold"))
         style.configure("Big.TButton", font=("Yu Gothic UI", 13, "bold"), padding=10)
+        style.configure("Preset.TButton", font=("Yu Gothic UI", 10, "bold"), padding=4)
 
         outer = ttk.Frame(self.root, padding=12)
         outer.pack(fill="both", expand=True)
@@ -158,24 +163,12 @@ class CombinedMotorGUI:
             anchor="center"
         ).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 0))
 
-        preset_frame = ttk.LabelFrame(parent, text="角度ボタン", padding=10)
-        preset_frame.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        self.preset_frame = ttk.LabelFrame(parent, text="角度ボタン", padding=8)
+        self.preset_frame.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         for col in range(4):
-            preset_frame.columnconfigure(col, weight=1)
+            self.preset_frame.columnconfigure(col, weight=1)
 
-        for index, angle in enumerate(self.PRESET_ANGLES):
-            ttk.Button(
-                preset_frame,
-                text=f"{angle}°\n{self.angle_position_text(angle)}",
-                command=lambda value=angle: self.set_angle(value),
-                style="Big.TButton"
-            ).grid(
-                row=index // 4,
-                column=index % 4,
-                padx=5,
-                pady=5,
-                sticky="ew"
-            )
+        self.render_preset_buttons()
 
         slider_frame = ttk.LabelFrame(
             parent,
@@ -222,6 +215,143 @@ class CombinedMotorGUI:
         scrollbar = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_text.yview)
         scrollbar.pack(side="right", fill="y")
         self.log_text.configure(yscrollcommand=scrollbar.set)
+
+    def load_preset_angles(self):
+        try:
+            saved = json.loads(self.PRESET_CONFIG_PATH.read_text(encoding="utf-8"))
+            if not isinstance(saved, list):
+                raise ValueError("プリセット設定がリストではありません")
+            angles = []
+            for value in saved:
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise ValueError("角度が整数ではありません")
+                if not self.MIN_ANGLE <= value <= self.MAX_ANGLE:
+                    raise ValueError("角度が範囲外です")
+                angles.append(value)
+            return sorted(set(angles))
+        except FileNotFoundError:
+            return list(self.DEFAULT_PRESET_ANGLES)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            return list(self.DEFAULT_PRESET_ANGLES)
+
+    def save_preset_angles(self):
+        try:
+            self.PRESET_CONFIG_PATH.write_text(
+                json.dumps(self.preset_angles, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8"
+            )
+            return True
+        except OSError as error:
+            messagebox.showerror("保存エラー", f"角度ボタン設定を保存できません。\n\n{error}")
+            return False
+
+    def render_preset_buttons(self):
+        for widget in self.preset_frame.winfo_children():
+            widget.destroy()
+
+        ttk.Button(
+            self.preset_frame,
+            text="ボタン管理...",
+            command=self.open_preset_manager
+        ).grid(row=0, column=0, columnspan=4, sticky="e", padx=3, pady=(0, 4))
+
+        for index, angle in enumerate(self.preset_angles):
+            ttk.Button(
+                self.preset_frame,
+                text=f"{angle}°\n{self.angle_position_text(angle)}",
+                command=lambda value=angle: self.set_angle(value),
+                style="Preset.TButton"
+            ).grid(
+                row=1 + index // 4,
+                column=index % 4,
+                padx=3,
+                pady=3,
+                sticky="ew"
+            )
+
+    def open_preset_manager(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("角度ボタン管理")
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        content = ttk.Frame(dialog, padding=14)
+        content.pack(fill="both", expand=True)
+
+        ttk.Label(
+            content,
+            text="追加・削除する角度（60～120°）",
+            font=("Yu Gothic UI", 11, "bold")
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+
+        angle_var = tk.StringVar(value=str(self.DISPLAY_CENTER_ANGLE))
+        angle_input = ttk.Spinbox(
+            content,
+            textvariable=angle_var,
+            from_=self.MIN_ANGLE,
+            to=self.MAX_ANGLE,
+            increment=1,
+            width=10,
+            justify="right"
+        )
+        angle_input.grid(row=1, column=0, sticky="ew", padx=(0, 6))
+        ttk.Label(content, text="°").grid(row=1, column=1, padx=(0, 8))
+
+        preset_list = tk.Listbox(content, height=10, width=28, exportselection=False)
+        preset_list.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=10)
+
+        def refresh_list():
+            preset_list.delete(0, tk.END)
+            for angle in self.preset_angles:
+                preset_list.insert(tk.END, f"{angle}°  {self.angle_position_text(angle)}")
+
+        def add_angle():
+            try:
+                angle = int(angle_var.get().strip())
+            except ValueError:
+                messagebox.showwarning("入力エラー", "角度を整数で入力してください。", parent=dialog)
+                return
+            if not self.MIN_ANGLE <= angle <= self.MAX_ANGLE:
+                messagebox.showwarning(
+                    "入力エラー",
+                    f"角度は{self.MIN_ANGLE}～{self.MAX_ANGLE}°で入力してください。",
+                    parent=dialog
+                )
+                return
+            if angle in self.preset_angles:
+                messagebox.showinfo("確認", f"{angle}°のボタンはすでにあります。", parent=dialog)
+                return
+
+            self.preset_angles.append(angle)
+            self.preset_angles.sort()
+            self.save_preset_angles()
+            self.render_preset_buttons()
+            refresh_list()
+
+        def delete_selected():
+            selection = preset_list.curselection()
+            if not selection:
+                messagebox.showwarning("確認", "削除する角度を一覧から選択してください。", parent=dialog)
+                return
+            angle = self.preset_angles[selection[0]]
+            self.preset_angles.remove(angle)
+            self.save_preset_angles()
+            self.render_preset_buttons()
+            refresh_list()
+
+        ttk.Button(content, text="追加", command=add_angle).grid(row=1, column=2, sticky="ew")
+        ttk.Button(content, text="選択した角度を削除", command=delete_selected).grid(
+            row=3, column=0, columnspan=2, sticky="ew", padx=(0, 6)
+        )
+        ttk.Button(content, text="閉じる", command=dialog.destroy).grid(
+            row=3, column=2, sticky="ew"
+        )
+
+        refresh_list()
+        angle_input.focus_set()
+        dialog.bind("<Return>", lambda event: add_angle())
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
 
     def connect_arduino(self):
         if serial is None:
